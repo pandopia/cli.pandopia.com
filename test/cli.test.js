@@ -817,6 +817,7 @@ test('search transmet le type, la pagination et une expression avec espaces', as
       assert.equal(requestUrl.searchParams.get('type'), 'diag');
       assert.equal(requestUrl.searchParams.get('page'), '2');
       assert.equal(requestUrl.searchParams.get('perPage'), '5');
+      assert.equal(requestUrl.searchParams.get('searchMode'), 'souple');
       return createResponse(200, {
         status: 'ok',
         pagination: { page: 2, perPage: 5, nbPages: 3, totalNb: 11 },
@@ -834,7 +835,15 @@ test('search transmet le type, la pagination et une expression avec espaces', as
   });
 
   const exitCode = await runCli(
-    ['search', 'diagnostics validés', '--type=diag', '--page', '2', '--per-page=5'],
+    [
+      'search',
+      'diagnostics validés',
+      '--type=diag',
+      '--searchMode=souple',
+      '--page',
+      '2',
+      '--per-page=5',
+    ],
     runtime
   );
 
@@ -849,6 +858,7 @@ test('search conserve aussi plusieurs mots non regroupés par le shell et produi
       const requestUrl = new URL(url);
       assert.equal(requestUrl.pathname, '/api/catalog/search');
       assert.equal(requestUrl.searchParams.get('q'), 'diagnostics validés');
+      assert.equal(requestUrl.searchParams.get('searchMode'), null);
       return createResponse(200, {
         status: 'ok',
         pagination: { page: 1, perPage: 10, nbPages: 1, totalNb: 1 },

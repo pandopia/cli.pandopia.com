@@ -151,6 +151,9 @@ function buildSearchQuery(parsed: ParsedArguments, searchText: string): Record<s
   if (parsed.passthrough.type?.[0]) {
     addQueryValue(query, 'type', parsed.passthrough.type[0]);
   }
+  if (parsed.passthrough.searchMode?.[0]) {
+    addQueryValue(query, 'searchMode', parsed.passthrough.searchMode[0]);
+  }
   if (typeof parsed.reserved.page === 'string') {
     addQueryValue(query, 'page', parsed.reserved.page);
   }

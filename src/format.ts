@@ -97,7 +97,7 @@ export function renderRootHelp(status: SessionStatus): string {
     '  pandopia params <catalogType> [flags]       Affiche les filtres et paramètres d’un type',
     '  pandopia list <catalogType> [flags]         Liste les objets du catalogue',
     '  pandopia find <catalogType> <text> [flags]  Alias de list --search',
-    '  pandopia search <text> [--type TYPE]        Recherche globale dans Meilisearch',
+    '  pandopia search <text> [--type TYPE] [--searchMode=souple]  Recherche globale dans Meilisearch',
     '  pandopia get <catalogType> <objectId> [flags]  Récupère un objet du catalogue',
     '  pandopia history <catalogType> <objectId> <paramCode> [flags]  Affiche un historique',
     '  pandopia logs [flags]                       Recherche dans les logs de production',
@@ -115,6 +115,7 @@ export function renderRootHelp(status: SessionStatus): string {
     '  pandopia find diag_dpereglementaire "lmh"',
     '  pandopia search "diagnostics validés"',
     '  pandopia search CDS-745 --type=diag',
+    '  pandopia search "diagnostic approché" --searchMode=souple',
     '  pandopia get diag_dpereglementaire 1235',
     '  pandopia history diag_dpereglementaire 1235 DIAG_STATUS',
     '  pandopia logs --date 2026-04-29 --log-level ERR --search "SQL"',
@@ -190,7 +191,8 @@ export function renderCommandUsage(
   if (command === 'search') {
     return [
       'Usage :',
-      '  pandopia search <text> [--type TYPE] [--page N] [--per-page N] [--json|--jsonl|--md]',
+      '  pandopia search <text> [--type TYPE] [--searchMode=souple] [--page N] [--per-page N] [--json|--jsonl|--md]',
+      '  Tous les termes sont exigés par défaut. Utilisez --searchMode=souple pour une recherche approximative.',
       '',
       'Types disponibles :',
       '  ticket, mailstore, ficheCEE, expertDoc, site, diag',
@@ -199,6 +201,7 @@ export function renderCommandUsage(
       '  pandopia search CDS-745',
       '  pandopia search CDS-745 --type=diag',
       '  pandopia search "diagnostics validés"',
+      '  pandopia search "diagnostic approché" --searchMode=souple',
     ].join('\n');
   }
 

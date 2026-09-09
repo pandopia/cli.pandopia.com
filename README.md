@@ -29,6 +29,7 @@ pandopia find diag_dpereglementaire "lmh"
 pandopia search CDS-745
 pandopia search CDS-745 --type=diag
 pandopia search "diagnostics validés"
+pandopia search "diagnostic approché" --searchMode=souple
 pandopia get diag_dpereglementaire 1235
 pandopia history diag_dpereglementaire 1235 DIAG_STATUS
 pandopia logs --date 2026-04-29 --log-level ERR --search "SQL"
@@ -155,10 +156,13 @@ pandopia find diag_dpereglementaire "lmh"
 
 ### `pandopia search <text> [flags]`
 
-Recherche globalement dans les objets synchronisés avec Meilisearch. Chaque résultat contient
-un champ `type`, réutilisable avec `--type` pour restreindre la recherche.
+Recherche globalement dans les objets synchronisés avec Meilisearch. Tous les termes sont exigés
+par défaut, comme dans l'application. Chaque résultat contient un champ `type`, réutilisable avec
+`--type` pour restreindre la recherche.
 
-Options réservées : `--type`, `--page`, `--per-page`, `--md`, `--json` et `--jsonl`.
+Utilisez `--searchMode=souple` pour activer la recherche approximative.
+
+Options : `--type`, `--searchMode=souple`, `--page`, `--per-page`, `--md`, `--json` et `--jsonl`.
 
 Types disponibles : `ticket`, `mailstore`, `ficheCEE`, `expertDoc`, `site` et `diag`.
 
@@ -168,6 +172,7 @@ Les guillemets du shell permettent de transmettre une expression contenant des e
 pandopia search CDS-745
 pandopia search CDS-745 --type=diag
 pandopia search "diagnostics validés"
+pandopia search "diagnostic approché" --searchMode=souple
 ```
 
 ### `pandopia get <catalogType> <objectId>`
