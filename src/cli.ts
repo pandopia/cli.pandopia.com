@@ -30,12 +30,14 @@ interface ParsedArguments {
   positionals: string[];
   reserved: Record<string, string | boolean>;
   passthrough: Record<string, string[]>;
+  implicit?: Set<string>;
 }
 
 export interface CliDependencies {
   stdout: WriterLike;
   stderr: WriterLike;
   prompt: Prompt;
+  interactive?: boolean;
   sessionStore: SessionStore;
   apiClient: PandopiaApiClient;
 }
@@ -55,7 +57,7 @@ const RESERVED_FLAG_TYPES = {
 type ReservedFlagName = keyof typeof RESERVED_FLAG_TYPES;
 
 function isReservedFlag(name: string): boolean {
-  return name.toLowerCase() in RESERVED_FLAG_TYPES;
+  return Object.hasOwn(RESERVED_FLAG_TYPES, name.toLowerCase());
 }
 
 function expectsReservedFlagValue(name: string): boolean {
@@ -68,8 +70,8 @@ function addQueryValue(
   key: string,
   value: string
 ): void {
-  if (!target[key]) {
-    target[key] = [];
+  if (!Object.hasOwn(target, key)) {
+    Object.defineProperty(target, key, { value: [], writable: true, enumerable: true, configurable: true });
   }
   target[key].push(value);
 }
@@ -78,6 +80,7 @@ export function parseArguments(argv: string[]): ParsedArguments {
   const positionals: string[] = [];
   const reserved: Record<string, string | boolean> = {};
   const passthrough: Record<string, string[]> = {};
+  const implicit = new Set<string>();
 
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index];
@@ -110,13 +113,15 @@ export function parseArguments(argv: string[]): ParsedArguments {
       continue;
     }
 
-    addQueryValue(passthrough, rawKey, value === undefined ? 'true' : value);
+    if (value === undefined) implicit.add(rawKey);
+    addQueryValue(passthrough, rawKey, value ?? 'true');
   }
 
   return {
     positionals,
     reserved,
     passthrough,
+    ...(['create', 'update'].includes(positionals[0]) ? { implicit } : {}),
   };
 }
 
@@ -235,12 +240,13 @@ export function createRuntimeDependencies(): CliDependencies {
     new FileConfigStore(),
     createSecretStore()
   );
-  const prompt = new TerminalPrompt();
+  const prompt = new TerminalPrompt(process.stdin, process.stderr);
   const apiClient = new PandopiaApiClient(createDefaultFetch(), sessionStore);
 
   return {
     stdout: process.stdout,
     stderr: process.stderr,
+    interactive: Boolean(process.stdin.isTTY),
     prompt,
     sessionStore,
     apiClient,
@@ -661,6 +667,99 @@ async function runGet(
   return 0;
 }
 
+async function runCatalogWrite(
+  command: 'create' | 'update',
+  parsed: ParsedArguments,
+  deps: CliDependencies
+): Promise<number> {
+  const [, catalogType, ...args] = parsed.positionals;
+  const update = command === 'update';
+  const operation = update ? 'modification' : 'création';
+  if (parsed.passthrough.help) {
+    writeLine(deps.stdout, renderCommandUsage(command));
+    return 0;
+  }
+  const objectId = update ? args.shift() : undefined;
+  if (!catalogType || (update && !objectId)) {
+    writeLine(deps.stderr, renderCommandUsage(command));
+    return 1;
+  }
+  if (!/^[a-zA-Z0-9_-]+$/.test(catalogType)) {
+    throw new Error('Type de catalogue invalide.');
+  }
+  if (objectId && (!/^[1-9]\d*$/.test(objectId) || !Number.isSafeInteger(Number(objectId)))) {
+    throw new Error('L’identifiant doit être un entier positif.');
+  }
+  for (const assignment of args) {
+    const separator = assignment.indexOf('=');
+    if (separator <= 0) {
+      throw new Error('Utilisez CHAMP=valeur et entourez les valeurs contenant des espaces de guillemets.');
+    }
+    addQueryValue(parsed.passthrough, assignment.slice(0, separator), assignment.slice(separator + 1));
+  }
+  if (update && Object.keys(parsed.passthrough).length === 0) {
+    throw new Error('Indiquez au moins un champ à modifier avec CHAMP=valeur.');
+  }
+  for (const flag of Object.keys(parsed.reserved)) {
+    if (!['json', 'jsonl', 'md'].includes(flag)) {
+      throw new Error(`L’option --${flag} est interdite pour la ${operation}.`);
+    }
+  }
+
+  const format = await resolveOutputFormat(parsed, deps.sessionStore);
+  const server = await resolveServer(deps.sessionStore);
+  const { data } = await deps.apiClient.getParams(server, catalogType);
+  const definitions = data?.params?.filter(
+    (param) => update ? param.update === true : param.create === 'required' || param.create === 'optional'
+  );
+  if (!definitions?.length) {
+    throw new Error(`La ${operation} est indisponible pour le type ${catalogType} avec ce compte sur ${server}.`);
+  }
+  for (const code of Object.keys(parsed.passthrough)) {
+    if (!definitions.some((param) => param.code === code)) {
+      throw new Error(`Le champ ${code} est interdit pour la ${operation}. Consultez pandopia params ${catalogType}.`);
+    }
+  }
+
+  const fields: Record<string, string | boolean> = {};
+  for (const { code, name, type, create } of definitions) {
+    const values = parsed.passthrough[code];
+    if (!values && (update || create === 'optional')) continue;
+    if (values?.length > 1 || (type !== 'bool' && parsed.implicit?.has(code))) {
+      throw new Error(`Fournissez une seule valeur pour ${code}.`);
+    }
+    let value = values?.[0]?.trim();
+    if (!values && deps.interactive) {
+      value = await deps.prompt.ask(`${name} (${catalogType} sur ${server}) : `);
+    }
+    if (!value) {
+      throw new Error(`Valeur manquante pour ${code}.`);
+    }
+    if (type === 'bool') {
+      if (!['true', 'false', '1', '0'].includes(value)) {
+        throw new Error(`${code} accepte true, false, 1 ou 0.`);
+      }
+      fields[code] = value === 'true' || value === '1';
+    } else {
+      fields[code] = value;
+    }
+  }
+
+  const payload = objectId
+    ? await deps.apiClient.updateObject(server, catalogType, objectId, fields)
+    : await deps.apiClient.createObject(server, catalogType, fields);
+  writeLine(
+    deps.stdout,
+    renderOutput({
+      format,
+      markdown: renderRecord(payload.data),
+      jsonValue: payload,
+      jsonlValue: payload.data,
+    })
+  );
+  return 0;
+}
+
 async function runHistory(
   parsed: ParsedArguments,
   deps: CliDependencies
@@ -846,6 +945,9 @@ export async function runCli(
         return await runSearch(parsed, deps);
       case 'get':
         return await runGet(parsed, deps);
+      case 'create':
+      case 'update':
+        return await runCatalogWrite(command, parsed, deps);
       case 'history':
         return await runHistory(parsed, deps);
       case 'logs':

@@ -179,6 +179,68 @@ pandopia search "diagnostic approché" --searchMode=souple
 
 Récupère un objet. Prend en charge `--params`, `--md`, `--json` et `--jsonl`.
 
+### `pandopia create <catalogType> [options]`
+
+La création est ouverte au type `ticket` pour les comptes `ADMIN` avec droit d’écriture.
+Vérifiez le serveur actif et votre compte avec `pandopia status`. Dans un terminal,
+`pandopia create ticket` demande le projet et le contenu si vous ne les avez pas indiqués.
+
+La commande lit d’abord `pandopia params <catalogType>` sur le serveur actif. La colonne `create`
+indique les champs obligatoires (`required`) et facultatifs (`optional`) pour votre compte.
+Sans champ autorisé, le CLI n’envoie aucune demande de création.
+
+Pour créer directement un ticket, indiquez au minimum le projet et le contenu.
+La commande accepte aussi `CHAMP=valeur` sans les deux tirets, comme `pandopia update`.
+
+```bash
+pandopia create ticket --TICKET_PROJECT=SIP --TICKET_CONTENT="Corriger le filtre des dossiers"
+
+pandopia create ticket --TICKET_PROJECT SIP \
+  --TICKET_TITLE "Export des dossiers" \
+  --TICKET_CONTENT "Ajouter la date de dépôt à l’export" \
+  --TICKET_SUBTYPE feature --TICKET_URGENT --TICKET_DUEDATE 2027-01-31 --json
+```
+
+Chaque appel crée un nouveau ticket « à faire » et conserve les brouillons existants.
+Le serveur déduit l’auteur et l’organisme du compte connecté. Par défaut, le ticket vous est assigné.
+
+| Option | Valeur |
+| --- | --- |
+| `--TICKET_PROJECT` | Projet obligatoire, 36 caractères maximum |
+| `--TICKET_CONTENT` | Contenu obligatoire |
+| `--TICKET_TITLE` | Titre facultatif |
+| `--TICKET_ASSIGNEE` | Adresse disponible dans `pandopia params ticket --json` |
+| `--TICKET_SUBTYPE` | `bugfix` par défaut, ou `feature` |
+| `--TICKET_URGENT` | Active l’urgence. Accepte aussi `true`, `false`, `1` et `0` |
+| `--TICKET_DUEDATE` | Date objectif au format `AAAA-MM-JJ` ou `JJ/MM/AAAA` |
+
+Le résultat est celui de `pandopia get ticket <id>`. L’identifiant se trouve dans
+`data.id` avec `--json` et dans `id` avec `--jsonl`.
+
+### `pandopia update <catalogType> <id> CHAMP=valeur [CHAMP=valeur ...]`
+
+Cette commande modifie un ticket existant avec un compte `ADMIN` disposant du droit d’écriture.
+Vérifiez votre compte et le serveur actif avec `pandopia status`. La colonne `update` de
+`pandopia params ticket` indique les champs modifiables. Ils comprennent les sept champs de
+création ci-dessus et `TICKET_STATUS`. Les brouillons, les commentaires et les tickets supprimés
+sont exclus.
+
+```bash
+pandopia update ticket 12345 TICKET_TITLE=roger TICKET_STATUS="à faire"
+pandopia update ticket 12345 TICKET_TITLE="Export A=B pour le projet SIP" TICKET_URGENT=false
+pandopia update ticket 12345 --TICKET_TITLE "Export SIP" --TICKET_STATUS=todo --json
+```
+
+Écrivez chaque champ une seule fois, sans espaces autour du premier `=`. Les guillemets simples
+ou doubles gardent une valeur avec des espaces dans un seul argument. Les autres signes `=`
+font partie de la valeur. Les listes acceptent le code ou le libellé exact et unique.
+Par exemple, `TICKET_STATUS=todo` et `TICKET_STATUS="à faire"` sont équivalents.
+
+Le CLI envoie les champs fournis en un seul appel `PUT`. Une valeur vide, invalide ou interdite
+entraîne le rejet de la modification entière. Les règles habituelles d’historique, de notification
+et de réassignation s’appliquent. Le résultat a le même format que `pandopia get ticket <id>`
+et accepte `--md`, `--json` ou `--jsonl`.
+
 ### `pandopia history <catalogType> <objectId> <paramCode>`
 
 Récupère l'historique d'un paramètre pour un objet. Prend en charge `--md`, `--json` et `--jsonl`.

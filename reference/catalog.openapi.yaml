@@ -1,9 +1,10 @@
 openapi: 3.0.3
 info:
   title: Pandopia Catalog API
-  version: 1.0.0
+  version: 1.2.0
   description: >
-    API de lecture du catalogue Pandopia. Les types exposés sont découvrables via
+    Consultation du catalogue Pandopia, création et modification de tickets par un administrateur.
+    Les types exposés sont découvrables via
     /types. Les filtres métier disponibles pour un type donné sont découvrables via
     /{catalogType}/params.
 servers:
@@ -12,7 +13,7 @@ servers:
   - url: https://pandopia.test/api/catalog
 tags:
   - name: catalog
-    description: Consultation du catalogue
+    description: Consultation du catalogue, création et modification de tickets
 components:
   securitySchemes:
     oauthSecurity:
@@ -97,6 +98,18 @@ components:
     CatalogParamDefinition:
       type: object
       description: Définition de paramètre telle qu'exposée par l'API Pandopia.
+      properties:
+        create:
+          type: string
+          enum: [required, optional]
+          description: >
+            Dans /{catalogType}/params, indique si le champ est obligatoire ou
+            facultatif à la création. Un champ sans cet attribut est interdit en POST.
+        update:
+          type: boolean
+          description: >
+            Dans /{catalogType}/params, la valeur true indique que le champ est
+            modifiable en PUT. Un champ sans cet attribut est interdit en PUT.
       additionalProperties: true
       example:
         code: DIAG_STATUS
@@ -400,6 +413,95 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiErrorResponse'
+    post:
+      tags: [catalog]
+      summary: Crée un objet du catalogue
+      description: >
+        Un compte ADMIN avec droit d’écriture est requis. Seul le type ticket est ouvert.
+        Le ticket est créé au statut à faire. L’auteur et l’organisme
+        sont ceux du compte authentifié. La création ne reprend aucun brouillon.
+      security:
+        - oauthSecurity: []
+      parameters:
+        - name: catalogType
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [ticket]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [TICKET_PROJECT, TICKET_CONTENT]
+              properties:
+                TICKET_PROJECT:
+                  type: string
+                  minLength: 1
+                  maxLength: 36
+                  example: SIP
+                TICKET_CONTENT:
+                  type: string
+                  minLength: 1
+                  example: Corriger le filtre des dossiers
+                TICKET_TITLE:
+                  type: string
+                TICKET_ASSIGNEE:
+                  type: string
+                  format: email
+                  description: Adresse proposée pour l’assignation. Par défaut, celle de l’auteur.
+                TICKET_SUBTYPE:
+                  type: string
+                  enum: [bugfix, feature]
+                  default: bugfix
+                TICKET_URGENT:
+                  type: boolean
+                  default: false
+                TICKET_DUEDATE:
+                  type: string
+                  description: Date objectif au format AAAA-MM-JJ ou JJ/MM/AAAA.
+      responses:
+        '201':
+          description: Ticket créé au même format que sa consultation dans le catalogue
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CatalogObjectResponse'
+              example:
+                status: ok
+                data:
+                  id: 1235
+                  TICKET_TYPE: ticket
+                  TICKET_STATUS: todo
+                  TICKET_PROJECT: SIP
+                  TICKET_CONTENT: Corriger le filtre des dossiers
+        '400':
+          description: Champ manquant, invalide ou non autorisé
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '401':
+          description: Authentification OAuth2 requise
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '403':
+          description: Administrateur avec droit d’écriture requis
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '405':
+          description: Création indisponible pour ce type de catalogue
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
   /{catalogType}/params:
     get:
       tags: [catalog]
@@ -476,6 +578,106 @@ paths:
                 $ref: '#/components/schemas/ApiErrorResponse'
         '401':
           description: Authentification requise
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+    put:
+      tags: [catalog]
+      summary: Modifie les champs fournis sur un objet du catalogue
+      description: >
+        Un compte ADMIN avec droit d’écriture est requis. Seuls les tickets sont ouverts,
+        à l’exclusion des commentaires, des brouillons et des tickets supprimés.
+        Envoyer au moins un champ marqué update dans /{catalogType}/params.
+        Les listes acceptent un code ou un libellé exact et unique. Toute erreur
+        annule l’ensemble des modifications. Les règles habituelles de notification
+        et de réassignation du ticket s’appliquent.
+      security:
+        - oauthSecurity: []
+      parameters:
+        - name: catalogType
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [ticket]
+        - name: objectId
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+          example: 12345
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example:
+              TICKET_TITLE: roger
+              TICKET_STATUS: à faire
+            schema:
+              type: object
+              minProperties: 1
+              additionalProperties: false
+              properties:
+                TICKET_PROJECT:
+                  type: string
+                  minLength: 1
+                  maxLength: 36
+                TICKET_CONTENT:
+                  type: string
+                  minLength: 1
+                TICKET_TITLE:
+                  type: string
+                  minLength: 1
+                TICKET_ASSIGNEE:
+                  type: string
+                  description: Adresse ou libellé d’assignation disponible pour ce ticket.
+                TICKET_SUBTYPE:
+                  type: string
+                  enum: [bugfix, feature]
+                TICKET_URGENT:
+                  type: boolean
+                TICKET_DUEDATE:
+                  type: string
+                  description: Date objectif au format AAAA-MM-JJ ou JJ/MM/AAAA.
+                TICKET_STATUS:
+                  type: string
+                  description: Code ou libellé du statut, hors brouillon et suppression.
+                  example: todo
+      responses:
+        '200':
+          description: Ticket modifié au même format que sa consultation dans le catalogue
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CatalogObjectResponse'
+        '400':
+          description: Identifiant ou champ invalide, manquant ou interdit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '401':
+          description: Authentification OAuth2 requise
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '403':
+          description: Droits insuffisants ou objet non modifiable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '404':
+          description: Objet introuvable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '405':
+          description: Modification indisponible sur cette ressource
           content:
             application/json:
               schema:

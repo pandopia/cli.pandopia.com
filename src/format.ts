@@ -99,6 +99,8 @@ export function renderRootHelp(status: SessionStatus): string {
     '  pandopia find <catalogType> <text> [flags]  Alias de list --search',
     '  pandopia search <text> [--type TYPE] [--searchMode=souple]  Recherche globale dans Meilisearch',
     '  pandopia get <catalogType> <objectId> [flags]  Récupère un objet du catalogue',
+    '  pandopia create <catalogType> [flags]       Crée un objet du catalogue (administrateur avec droit d’écriture)',
+    '  pandopia update <catalogType> <id> CHAMP=valeur ...  Modifie les champs indiqués',
     '  pandopia history <catalogType> <objectId> <paramCode> [flags]  Affiche un historique',
     '  pandopia logs [flags]                       Recherche dans les logs de production',
     '',
@@ -117,6 +119,8 @@ export function renderRootHelp(status: SessionStatus): string {
     '  pandopia search CDS-745 --type=diag',
     '  pandopia search "diagnostic approché" --searchMode=souple',
     '  pandopia get diag_dpereglementaire 1235',
+    '  pandopia create ticket --TICKET_PROJECT=SIP --TICKET_CONTENT="Corriger le filtre des dossiers"',
+    '  pandopia update ticket 12345 TICKET_TITLE=roger TICKET_STATUS="à faire"',
     '  pandopia history diag_dpereglementaire 1235 DIAG_STATUS',
     '  pandopia logs --date 2026-04-29 --log-level ERR --search "SQL"',
   ].join('\n');
@@ -128,6 +132,8 @@ export function renderCommandUsage(
     | 'find'
     | 'search'
     | 'get'
+    | 'create'
+    | 'update'
     | 'params'
     | 'history'
     | 'logs'
@@ -218,6 +224,39 @@ export function renderCommandUsage(
     ].join('\n');
   }
 
+  if (command === 'create') {
+    return [
+      'Usage :',
+      '  pandopia create <catalogType> [options] [--json|--jsonl|--md]',
+      '  pandopia create ticket --TICKET_PROJECT <projet> --TICKET_CONTENT <contenu>',
+      '',
+      'Le serveur indique les champs disponibles dans pandopia params <catalogType>.',
+      'Dans un terminal, la commande demande les champs obligatoires manquants.',
+      'Actuellement, seul un administrateur avec droit d’écriture peut créer un ticket.',
+      '',
+      'Options :',
+      '  --TICKET_TITLE <titre>',
+      '  --TICKET_ASSIGNEE <email>',
+      '  --TICKET_SUBTYPE <bugfix|feature>',
+      '  --TICKET_URGENT[=true|false]',
+      '  --TICKET_DUEDATE <AAAA-MM-JJ ou JJ/MM/AAAA>',
+    ].join('\n');
+  }
+
+  if (command === 'update') {
+    return [
+      '  pandopia update <catalogType> <id> CHAMP=valeur [CHAMP=valeur ...] [--json|--jsonl|--md]',
+      '',
+      '  pandopia update ticket 12345 TICKET_TITLE=roger TICKET_STATUS="à faire"',
+      '  pandopia update ticket 12345 --TICKET_TITLE "Export SIP" --TICKET_STATUS=todo',
+      '',
+      'Entourez les valeurs contenant des espaces de guillemets. Le premier = sépare le champ de sa valeur.',
+      'Les listes acceptent un code ou un libellé exact. La commande affiche l’objet après modification.',
+      'Consultez la colonne update de pandopia params <catalogType> pour connaître les champs modifiables.',
+      'Seuls les administrateurs avec droit d’écriture peuvent modifier un ticket.',
+    ].join('\n');
+  }
+
   if (command === 'history') {
     return [
       'Usage :',
@@ -289,6 +328,8 @@ function getParamColumns(params: CatalogParamDefinition[]): string[] {
     'code',
     'name',
     'type',
+    'create',
+    'update',
     'required',
     'description',
     'default',

@@ -337,6 +337,41 @@ export class PandopiaApiClient {
     );
   }
 
+  async createObject(
+    server: string,
+    catalogType: string,
+    fields: Record<string, string | boolean>
+  ): Promise<CatalogObjectResponse> {
+    const payload = await this.requestCatalog<CatalogObjectResponse>(
+      server,
+      `/${encodeURIComponent(catalogType)}`,
+      undefined,
+      { method: 'POST', body: JSON.stringify(fields) }
+    );
+    if (payload?.status !== 'ok' || !payload.data?.id) {
+      throw new ApiError(`Création non confirmée. Vérifiez avec pandopia list ${catalogType} avant de réessayer.`);
+    }
+    return payload;
+  }
+
+  async updateObject(
+    server: string,
+    catalogType: string,
+    objectId: string,
+    fields: Record<string, string | boolean>
+  ): Promise<CatalogObjectResponse> {
+    const payload = await this.requestCatalog<CatalogObjectResponse>(
+      server,
+      `/${encodeURIComponent(catalogType)}/${encodeURIComponent(objectId)}`,
+      undefined,
+      { method: 'PUT', body: JSON.stringify(fields) }
+    );
+    if (payload?.status !== 'ok' || String(payload.data?.id) !== objectId) {
+      throw new ApiError(`Modification non confirmée. Vérifiez avec pandopia get ${catalogType} ${objectId} avant de réessayer.`);
+    }
+    return payload;
+  }
+
   async getHistory(
     server: string,
     catalogType: string,
@@ -502,63 +537,39 @@ export class PandopiaApiClient {
   private async requestCatalog<T>(
     server: string,
     path: string,
-    query?: Record<string, string[]>
+    query?: Record<string, string[]>,
+    write?: { method: 'POST' | 'PUT'; body: string }
   ): Promise<T> {
     const authState = await this.sessionStore.getAuthState(server);
     if (!authState.accessToken) {
       throw new AuthRequiredError();
     }
 
-    const urls = [
-      this.buildCatalogUrl(authState.server, path, query),
-      this.buildCatalogUrl(authState.server, `/dispatch${path}`, query),
-    ];
+    const url = this.buildCatalogUrl(authState.server, path, query);
+    const send = async (token: string) => {
+      const headers = { Authorization: `Bearer ${token}` };
+      if (write) {
+        return this.requestJson<T>(url, {
+          ...write,
+          headers: { ...headers, 'Content-Type': 'application/json' },
+        });
+      }
+      // L'ancienne route de secours est réservée aux lectures.
+      const init = { method: 'GET', headers };
+      const result = await this.requestJson<T>(url, init);
+      if (result.response.status === 400 && isCatalogRouteError(result.payload)) {
+        return this.requestJson<T>(this.buildCatalogUrl(authState.server, `/dispatch${path}`, query), init);
+      }
+      return result;
+    };
 
-    let token = authState.accessToken;
-    let result = await this.requestJson<T>(urls[0], {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    });
-
-    if (
-      result.response.status === 400 &&
-      isCatalogRouteError(result.payload)
-    ) {
-      result = await this.requestJson<T>(urls[1], {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      });
-    }
-
+    let result = await send(authState.accessToken);
     if (result.response.status === 401) {
       const refreshed = await this.refreshToken(authState.server);
       if (!refreshed) {
         throw new AuthRequiredError();
       }
-
-      token = refreshed;
-      result = await this.requestJson<T>(urls[0], {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      });
-
-      if (
-        result.response.status === 400 &&
-        isCatalogRouteError(result.payload)
-      ) {
-        result = await this.requestJson<T>(urls[1], {
-          method: 'GET',
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        });
-      }
+      result = await send(refreshed);
     }
 
     if (!result.response.ok) {

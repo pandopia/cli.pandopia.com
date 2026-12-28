@@ -13,6 +13,11 @@ export interface Pagination {
 }
 
 export interface CatalogParamDefinition {
+  code: string;
+  name: string;
+  type: string;
+  create?: 'required' | 'optional';
+  update?: boolean;
   [key: string]: unknown;
 }
 

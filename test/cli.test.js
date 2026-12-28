@@ -1186,6 +1186,259 @@ test('list supports jsonl output and explicit format flags override the configur
   assert.match(markdownRuntime.readStdout(), /\| id \| DIAG_STATUS \|/);
 });
 
+const ticketArgs = ['create', 'ticket', '--TICKET_PROJECT=SIP', '--TICKET_CONTENT', 'Filtrer A=B & C'];
+
+async function createObjectRuntime({ prompt, fetchImpl } = {}) {
+  const runtime = createRuntime({
+    prompt,
+    fetchImpl: async (url, init, index) => {
+      if (init.method === 'GET') {
+        const params = [
+          { code: 'TICKET_PROJECT', name: 'Projet', type: 'string', create: 'required', update: true },
+          { code: 'TICKET_CONTENT', name: 'Contenu', type: 'textarea', create: 'required', update: true },
+          { code: 'TICKET_URGENT', type: 'bool', create: 'optional', update: true },
+          ...['TICKET_TITLE', 'TICKET_ASSIGNEE', 'TICKET_SUBTYPE', 'TICKET_DUEDATE']
+            .map((code) => ({ code, type: 'string', create: 'optional', update: true })),
+          { code: 'TICKET_STATUS', type: 'list', update: true },
+          { code: 'TICKET_AUTHOR', type: 'list' },
+        ];
+        if (url.endsWith('/exemple/params')) {
+          return createResponse(200, { data: { filters: [], params: [
+            { code: 'NOM', type: 'string', create: 'required' },
+            { code: 'ACTIF', type: 'bool', create: 'optional', update: true },
+          ] } });
+        }
+        return createResponse(200, {
+          status: 'ok', data: { filters: [], params: url.endsWith('/ticket/params') ? params : [] },
+        });
+      }
+      if (fetchImpl) return fetchImpl(url, init, index);
+      if (init.method === 'PUT') {
+        return createResponse(200, { status: 'ok', data: { id: 12345, ...JSON.parse(init.body) } });
+      }
+      return createResponse(201, { status: 'ok', data: { id: 1235, ...JSON.parse(init.body) } });
+    },
+  });
+  await runtime.sessionStore.saveLogin('test', {
+    email: 'admin@example.invalid', accessToken: 'access-token',
+    refreshToken: 'refresh-token', clientId: 'client-id', clientSecret: 'client-secret',
+  });
+  return runtime;
+}
+
+test('create ticket envoie les champs en JSON au serveur actif et affiche le ticket créé', async () => {
+  const runtime = await createObjectRuntime();
+  const args = [
+    ...ticketArgs, '--TICKET_TITLE=Tri', '--TICKET_ASSIGNEE=admin@pandopia.com',
+    '--TICKET_URGENT', '--TICKET_SUBTYPE=feature', '--TICKET_DUEDATE=2027-01-31', '--json',
+  ];
+  assert.equal(await runCli(args, runtime), 0);
+  assert.equal(runtime.calls.length, 2);
+  const [discovery, { url, init }] = runtime.calls;
+  assert.equal(discovery.url, 'https://test.pandopia.com/api/catalog/ticket/params');
+  assert.equal(discovery.init.method, 'GET');
+  assert.equal(url, 'https://test.pandopia.com/api/catalog/ticket');
+  assert.equal(init.method, 'POST');
+  assert.equal(init.headers.Authorization, 'Bearer access-token');
+  assert.equal(init.headers['Content-Type'], 'application/json');
+  const fields = JSON.parse(init.body);
+  assert.deepEqual(fields, {
+    TICKET_PROJECT: 'SIP', TICKET_CONTENT: 'Filtrer A=B & C', TICKET_TITLE: 'Tri',
+    TICKET_ASSIGNEE: 'admin@pandopia.com', TICKET_URGENT: true,
+    TICKET_SUBTYPE: 'feature', TICKET_DUEDATE: '2027-01-31',
+  });
+  assert.deepEqual(JSON.parse(runtime.readStdout()), { status: 'ok', data: { id: 1235, ...fields } });
+});
+
+test('create guide la saisie des champs obligatoires déclarés dans le catalogue', async () => {
+  const runtime = await createObjectRuntime({
+    prompt: new MockPrompt({ answers: ['SIP', 'Trier les lignes'] }),
+  });
+  runtime.interactive = true;
+  assert.equal(await runCli(['create', 'ticket', '--jsonl'], runtime), 0);
+  const expected = { TICKET_PROJECT: 'SIP', TICKET_CONTENT: 'Trier les lignes' };
+  assert.deepEqual(JSON.parse(runtime.calls[1].init.body), expected);
+  assert.deepEqual(JSON.parse(runtime.readStdout()), { id: 1235, ...expected });
+});
+
+test('create suit la déclaration d’un nouveau type fictif sans option propre à ce modèle', async () => {
+  const runtime = await createObjectRuntime();
+  assert.equal(await runCli(['create', 'exemple', '--NOM=Essai', '--ACTIF'], runtime), 0);
+  const { url, init } = runtime.calls[1];
+  assert.equal(url, 'https://test.pandopia.com/api/catalog/exemple');
+  assert.deepEqual(JSON.parse(init.body), { NOM: 'Essai', ACTIF: true });
+});
+
+test('create affiche l’aide sans écriture et demande la connexion avant la saisie', async () => {
+  const runtime = createRuntime();
+  runtime.interactive = true;
+  assert.equal(await runCli(['create', 'ticket', '--help'], runtime), 0);
+  assert.match(runtime.readStdout(), /pandopia create <catalogType>/);
+  assert.equal(await runCli(['create', 'ticket'], runtime), 1);
+  assert.match(runtime.readStderr(), /pandopia login/);
+  assert.equal(runtime.calls.length, 0);
+});
+
+test('create refuse les types, options et arguments invalides avant tout POST', async () => {
+  for (const args of [
+    ['create'], ['create', 'organisme'], ['create', 'ticket'], ['create', 'ticket/1'],
+    ['create', 'ticket', '--TICKET_PROJECT=SIP'], [...ticketArgs, 'inattendu'],
+    ['create', 'ticket', '--TICKET_PROJECT', '--TICKET_CONTENT=test'],
+    [...ticketArgs, '--page=1'], [...ticketArgs, '--json', '--md'],
+    [...ticketArgs, '--TICKET_STATUS=todo'], [...ticketArgs, '--TICKET_TYPE=comment'],
+    [...ticketArgs, '--TICKET_AUTHOR=autre@example.invalid'], [...ticketArgs, '--organismeRef=test'],
+    [...ticketArgs, '--TICKET_CONTENT=autre'], [...ticketArgs, '--TICKET_URGENT=peut-être'],
+  ]) {
+    const runtime = await createObjectRuntime();
+    assert.equal(await runCli(args, runtime), 1, args.join(' '));
+    assert.ok(runtime.calls.every(({ init }) => init.method === 'GET'));
+    assert.ok(runtime.readStderr());
+  }
+});
+
+test('create renouvelle le jeton après un refus 401 en conservant la méthode et les champs', async () => {
+  const runtime = await createObjectRuntime({
+    fetchImpl: async (url, init, index) => {
+      if (index === 1) return createResponse(401, { status: 'ko' });
+      if (index === 2) return createResponse(200, { access_token: 'renouvelé' });
+      return createResponse(201, { status: 'ok', data: { id: 1235 } });
+    },
+  });
+  assert.equal(await runCli([...ticketArgs, '--TICKET_URGENT=false', '--md'], runtime), 0);
+  const [, first, refresh, last] = runtime.calls;
+  assert.equal(runtime.calls.length, 4);
+  assert.match(refresh.url, /\/api\/auth\/refreshtoken$/);
+  assert.equal(last.url, first.url);
+  assert.equal(last.init.method, 'POST');
+  assert.equal(last.init.headers.Authorization, 'Bearer renouvelé');
+  assert.equal(last.init.body, first.init.body);
+  assert.equal(JSON.parse(last.init.body).TICKET_URGENT, false);
+  assert.match(runtime.readStdout(), /\| id \| 1235 \|/);
+});
+
+test('create signale un refus ou une réponse inattendue sans rejouer la création', async () => {
+  for (const [status, message] of [
+    [403, 'Administrateur requis'], [400, 'Invalid controller specified (catalog)'],
+    [200, 'Création non confirmée'],
+  ]) {
+    const runtime = await createObjectRuntime({
+      fetchImpl: async () => createResponse(status, { status: 'ko', error: { message } }),
+    });
+    assert.equal(await runCli(ticketArgs, runtime), 1);
+    assert.equal(runtime.calls.length, 2);
+    assert.ok(runtime.readStderr().includes(message));
+    assert.equal(runtime.readStdout(), '');
+  }
+});
+
+test('create accepte également la notation CHAMP=valeur', async () => {
+  const runtime = await createObjectRuntime();
+  assert.equal(await runCli(['create', 'ticket', 'TICKET_PROJECT=SIP', 'TICKET_CONTENT=Filtrer A=B & C'], runtime), 0);
+  assert.equal(runtime.calls[1].init.method, 'POST');
+  assert.deepEqual(JSON.parse(runtime.calls[1].init.body), { TICKET_PROJECT: 'SIP', TICKET_CONTENT: 'Filtrer A=B & C' });
+});
+
+const updateArgs = ['update', 'ticket', '12345'];
+test('update transmet uniquement les champs demandés et affiche le ticket renvoyé par le serveur', async () => {
+  const ticket = { id: 12345, TICKET_TITLE: 'roger', TICKET_STATUS: 'todo', TICKET_PROJECT: 'SIP' };
+  const runtime = await createObjectRuntime({
+    fetchImpl: async () => createResponse(200, { status: 'ok', data: ticket }),
+  });
+  runtime.interactive = true;
+  assert.equal(await runCli([...updateArgs, 'TICKET_TITLE=roger', 'TICKET_STATUS=à faire', '--json'], runtime), 0);
+  assert.equal(runtime.calls.length, 2);
+  const [discovery, { url, init }] = runtime.calls;
+  assert.equal(discovery.url, 'https://test.pandopia.com/api/catalog/ticket/params');
+  assert.equal(discovery.init.method, 'GET');
+  assert.equal(url, 'https://test.pandopia.com/api/catalog/ticket/12345');
+  assert.equal(init.method, 'PUT');
+  assert.equal(init.headers.Authorization, 'Bearer access-token');
+  assert.equal(init.headers['Content-Type'], 'application/json');
+  assert.deepEqual(JSON.parse(init.body), { TICKET_TITLE: 'roger', TICKET_STATUS: 'à faire' });
+  assert.deepEqual(JSON.parse(runtime.readStdout()), { status: 'ok', data: ticket });
+});
+
+test('update préserve les espaces, accents, guillemets et signes égal avec les trois syntaxes', async () => {
+  const title = 'Export A=B  pour le projet "été"';
+  for (const fields of [
+    [`TICKET_TITLE=${title}`, 'TICKET_STATUS=todo', 'TICKET_URGENT=0'],
+    [`--TICKET_TITLE=${title}`, '--TICKET_STATUS=todo', '--TICKET_URGENT=false'],
+    ['--TICKET_TITLE', title, '--TICKET_STATUS', 'todo', '--TICKET_URGENT', '0'],
+  ]) {
+    const runtime = await createObjectRuntime();
+    assert.equal(await runCli([...updateArgs, ...fields, '--jsonl'], runtime), 0);
+    const expected = { TICKET_TITLE: title, TICKET_STATUS: 'todo', TICKET_URGENT: false };
+    assert.deepEqual(JSON.parse(runtime.calls[1].init.body), expected);
+    assert.deepEqual(JSON.parse(runtime.readStdout()), { id: 12345, ...expected });
+  }
+});
+
+test('update suit les champs du modèle annoncé et distingue les droits de création et de modification', async () => {
+  const runtime = await createObjectRuntime();
+  assert.equal(await runCli(['update', 'exemple', '12345', '--ACTIF'], runtime), 0);
+  assert.equal(runtime.calls[1].url, 'https://test.pandopia.com/api/catalog/exemple/12345');
+  assert.deepEqual(JSON.parse(runtime.calls[1].init.body), { ACTIF: true });
+  assert.match(runtime.readStdout(), /\| ACTIF \| true \|/);
+  assert.equal(await runCli(['params', 'exemple', '--md'], runtime), 0);
+  assert.match(runtime.readStdout(), /\| create \| update \|/);
+});
+
+test('update affiche l’aide sans connexion ni écriture', async () => {
+  const runtime = createRuntime();
+  assert.equal(await runCli(['update', '--help'], runtime), 0);
+  assert.match(runtime.readStdout(), /TICKET_STATUS="à faire"/);
+  assert.equal(runtime.calls.length, 0);
+});
+
+test('update refuse les arguments incorrects, les doublons et les champs interdits sans envoyer de modification', async () => {
+  for (const args of [
+    ['update'], ['update', 'ticket'], updateArgs, [...updateArgs, '--json'],
+    ...['0', '-1', '1e2', '01', '1/2', '1234567890123456789', 'TICKET_TITLE=x']
+      .map((id) => ['update', 'ticket', id, 'TICKET_TITLE=roger']),
+    ['update', 'ticket/1', '2', 'TICKET_TITLE=A'], ['update', 'organisme', '1', 'NOM=A'],
+    ['update', 'exemple', '1', 'NOM=A'], [...updateArgs, 'TICKET_TITLE'], [...updateArgs, '=a'],
+    [...updateArgs, 'TICKET_STATUS=à', 'faire'], [...updateArgs, 'TICKET_TITLE=  '],
+    [...updateArgs, 'TICKET_TITLE=x', '--TICKET_TITLE=y'], [...updateArgs, 'TICKET_TITLE=x', 'TICKET_TITLE=y'],
+    [...updateArgs, '--TICKET_STATUS'], [...updateArgs, 'TICKET_URGENT=non'], [...updateArgs, 'TICKET_AUTHOR=test'],
+    [...updateArgs, 'TICKET_TITLE=x', '--page=1'], [...updateArgs, '__proto__=x'], [...updateArgs, '--constructor=x'],
+  ]) {
+    const runtime = await createObjectRuntime();
+    assert.equal(await runCli(args, runtime), 1, args.join(' '));
+    assert.ok(runtime.calls.every(({ init }) => init.method === 'GET'));
+    assert.ok(runtime.readStderr());
+  }
+});
+
+test('update conserve la méthode et les champs au renouvellement du jeton', async () => {
+  const runtime = await createObjectRuntime({
+    fetchImpl: async (url, init, index) => {
+      if (index === 1) return createResponse(401, { status: 'ko' });
+      if (index === 2) return createResponse(200, { access_token: 'renouvelé' });
+      return createResponse(200, { status: 'ok', data: { id: '12345' } });
+    },
+  });
+  assert.equal(await runCli([...updateArgs, 'TICKET_STATUS=à faire'], runtime), 0);
+  const [, first, refresh, last] = runtime.calls;
+  assert.match(refresh.url, /\/api\/auth\/refreshtoken$/);
+  assert.equal(last.url, first.url);
+  assert.equal(last.init.method, 'PUT');
+  assert.equal(last.init.headers.Authorization, 'Bearer renouvelé');
+  assert.equal(last.init.body, first.init.body);
+});
+
+test('update signale un refus ou un autre identifiant sans rejouer la modification', async () => {
+  for (const [status, payload, message] of [
+    [403, { status: 'ko', error: { message: 'Administrateur requis' } }, 'Administrateur requis'],
+    [200, { status: 'ok', data: { id: 12346 } }, 'Modification non confirmée'],
+  ]) {
+    const runtime = await createObjectRuntime({ fetchImpl: async () => createResponse(status, payload) });
+    assert.equal(await runCli([...updateArgs, 'TICKET_TITLE=roger'], runtime), 1);
+    assert.equal(runtime.calls.length, 2);
+    assert.ok(runtime.readStderr().includes(message));
+    assert.equal(runtime.readStdout(), '');
+  }
+});
+
 test('params and get support markdown and json output', async () => {
   {
     const runtime = createRuntime({
