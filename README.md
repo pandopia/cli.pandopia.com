@@ -181,7 +181,8 @@ Récupère un objet. Prend en charge `--params`, `--md`, `--json` et `--jsonl`.
 
 ### `pandopia create <catalogType> [options]`
 
-La création est ouverte au type `ticket` pour les comptes `ADMIN` avec droit d’écriture.
+Les comptes `ADMIN` avec droit d’écriture et le compte IA autorisé par OAuth2 peuvent créer et modifier
+les tickets, les paramètres, les groupes de paramètres, les groupes de fichiers et leurs types.
 Vérifiez le serveur actif et votre compte avec `pandopia status`. Dans un terminal,
 `pandopia create ticket` demande le projet et le contenu si vous ne les avez pas indiqués.
 
@@ -219,7 +220,7 @@ Le résultat est celui de `pandopia get ticket <id>`. L’identifiant se trouve 
 
 ### `pandopia update <catalogType> <id> CHAMP=valeur [CHAMP=valeur ...]`
 
-Cette commande modifie un ticket existant avec un compte `ADMIN` disposant du droit d’écriture.
+Cette commande modifie les champs fournis sur un objet existant.
 Vérifiez votre compte et le serveur actif avec `pandopia status`. La colonne `update` de
 `pandopia params ticket` indique les champs modifiables. Ils comprennent les sept champs de
 création ci-dessus et `TICKET_STATUS`. Les brouillons, les commentaires et les tickets supprimés
@@ -236,10 +237,43 @@ ou doubles gardent une valeur avec des espaces dans un seul argument. Les autres
 font partie de la valeur. Les listes acceptent le code ou le libellé exact et unique.
 Par exemple, `TICKET_STATUS=todo` et `TICKET_STATUS="à faire"` sont équivalents.
 
-Le CLI envoie les champs fournis en un seul appel `PUT`. Une valeur vide, invalide ou interdite
+Le CLI envoie les champs fournis en un seul appel `PUT`. Pour les tickets, une valeur vide, invalide ou interdite
 entraîne le rejet de la modification entière. Les règles habituelles d’historique, de notification
 et de réassignation s’appliquent. Le résultat a le même format que `pandopia get ticket <id>`
 et accepte `--md`, `--json` ou `--jsonl`.
+
+### Paramètres, groupes et types de fichiers
+
+Vérifiez `pandopia status` et les champs proposés par `pandopia params <catalogType> --json`.
+Utilisez les identifiants de la base cible, renvoyés dans `data.id` avec `--json`.
+Les identifiants des exemples sont à remplacer. Les codes sont immuables.
+
+**Nouveau paramètre avec colonne en base** — appliquez le SQL sur la table métier avant
+d’importer le CSV dans `/admin/parameter/import/`. Le catalogue refuse `isDBColumn`.
+Pour un paramètre sans colonne, omettez ce champ.
+
+```bash
+pandopia create mapparamsgroup MAP_PARAMS_GROUP_CODE=demo MAP_PARAMS_GROUP_NAME=Démo MAP_PARAMS_GROUP_CATEGORY=Tests MAP_PARAMS_GROUP_BASENUM=100 MAP_PARAMS_GROUP_GROUPING='[{"code":"infos","name":"Infos"}]'
+pandopia update mapparamsgroup 101 MAP_PARAMS_GROUP_NAME="Démonstration"
+pandopia create parameter code=DEMO_LABEL inOut=demo group=infos name=Libellé type=string
+pandopia list parameter --code=DEMO_LABEL
+pandopia update parameter 102 name="Libellé court" order=10 fieldAttributes='{"placeholder":"Exemple"}'
+pandopia get parameter 102
+```
+
+Pour une liste, passez `choices='Un|Deux'` ou `choices='{"a":"Un","b":"Deux"}'`.
+Le champ `masquage` est indépendant de `fieldAttributes`. Pour effacer un masque, une unité
+ou une valeur par défaut, utilisez `masquage=`, `unit=` ou `defaultValue=`.
+Une mise à jour des sections remplace le tableau complet et doit conserver les sections utilisées.
+
+Créez le groupe de fichiers avant ses types. Définissez ensuite le type par défaut du groupe.
+
+```bash
+pandopia create mapfile MAP_FILE_CODE=demo MAP_FILE_TITLE=Documents MAP_FILE_OBJECTCLASS=Modeles_Ticket
+pandopia create mapfiletype MAP_FILE_TYPE_MAPFILEID=103 MAP_FILE_TYPE_CODE=piece MAP_FILE_TYPE_TITLE=Pièce MAP_FILE_TYPE_EXTENSIONS='pdf|jpg'
+pandopia update mapfiletype 104 MAP_FILE_TYPE_MAX=3 MAP_FILE_TYPE_AUTOREPLACE=false
+pandopia update mapfile 103 MAP_FILE_DEFAULTFILECODE=piece
+```
 
 ### `pandopia history <catalogType> <objectId> <paramCode>`
 

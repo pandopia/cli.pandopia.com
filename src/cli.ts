@@ -697,6 +697,9 @@ async function runCatalogWrite(
     }
     addQueryValue(parsed.passthrough, assignment.slice(0, separator), assignment.slice(separator + 1));
   }
+  if (catalogType === 'parameter' && Object.hasOwn(parsed.passthrough, 'isDBColumn')) {
+    throw new Error('Le stockage en colonne exige le SQL puis un import CSV. Pour un paramètre sans colonne, omettez isDBColumn.');
+  }
   if (update && Object.keys(parsed.passthrough).length === 0) {
     throw new Error('Indiquez au moins un champ à modifier avec CHAMP=valeur.');
   }
@@ -722,7 +725,7 @@ async function runCatalogWrite(
   }
 
   const fields: Record<string, string | boolean> = {};
-  for (const { code, name, type, create } of definitions) {
+  for (const { code, name, type, create, allowEmpty } of definitions) {
     const values = parsed.passthrough[code];
     if (!values && (update || create === 'optional')) continue;
     if (values?.length > 1 || (type !== 'bool' && parsed.implicit?.has(code))) {
@@ -732,7 +735,7 @@ async function runCatalogWrite(
     if (!values && deps.interactive) {
       value = await deps.prompt.ask(`${name} (${catalogType} sur ${server}) : `);
     }
-    if (!value) {
+    if (!value && !(update && allowEmpty === true && value === '')) {
       throw new Error(`Valeur manquante pour ${code}.`);
     }
     if (type === 'bool') {

@@ -1202,6 +1202,12 @@ async function createObjectRuntime({ prompt, fetchImpl } = {}) {
           { code: 'TICKET_STATUS', type: 'list', update: true },
           { code: 'TICKET_AUTHOR', type: 'list' },
         ];
+        if (url.endsWith('/parameter/params')) {
+          return createResponse(200, { data: { filters: [], params: [
+            ...['code', 'inOut', 'group', 'name', 'type'].map(code => ({ code, type: 'string', create: 'required' })),
+            { code: 'masquage', type: 'string', allowEmpty: true, update: true },
+          ] } });
+        }
         if (url.endsWith('/exemple/params')) {
           return createResponse(200, { data: { filters: [], params: [
             { code: 'NOM', type: 'string', create: 'required' },
@@ -1501,5 +1507,24 @@ test('params and get support markdown and json output', async () => {
     assert.equal(exitCode, 0);
     assert.match(runtime.readStdout(), /"status": "ok"/);
     assert.match(runtime.readStdout(), /"DIAG_STATUS": "valide"/);
+  }
+});
+
+test('les paramètres suivent les champs du catalogue et permettent de retirer un masque', async () => {
+  const runtime = await createObjectRuntime();
+  const fields = { code: 'DEMO_LABEL', inOut: 'demo', group: 'infos', name: 'Mon libellé', type: 'string' };
+  const args = Object.entries(fields).map(([code, value]) => code + '=' + value);
+  assert.equal(await runCli(['create', 'parameter', ...args], runtime), 0);
+  assert.deepEqual(JSON.parse(runtime.calls[1].init.body), fields);
+  assert.equal(await runCli(['update', 'parameter', '12345', 'masquage='], runtime), 0);
+  assert.deepEqual(JSON.parse(runtime.calls[3].init.body), { masquage: '' });
+});
+
+test('la création et la modification en colonne exigent le SQL puis le CSV avant tout appel', async () => {
+  for (const args of [['create', 'parameter', '--isDBColumn'], ['update', 'parameter', '42', 'isDBColumn=true']]) {
+    const runtime = await createObjectRuntime();
+    assert.equal(await runCli(args, runtime), 1);
+    assert.match(runtime.readStderr(), /SQL puis un import CSV/);
+    assert.equal(runtime.calls.length, 0);
   }
 });

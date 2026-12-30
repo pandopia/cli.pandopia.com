@@ -18,6 +18,7 @@ export interface CatalogParamDefinition {
   type: string;
   create?: 'required' | 'optional';
   update?: boolean;
+  allowEmpty?: boolean;
   [key: string]: unknown;
 }
 

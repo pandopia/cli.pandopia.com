@@ -1,9 +1,9 @@
 openapi: 3.0.3
 info:
   title: Pandopia Catalog API
-  version: 1.2.0
+  version: 1.3.0
   description: >
-    Consultation du catalogue Pandopia, création et modification de tickets par un administrateur.
+    Consultation du catalogue Pandopia, création et modification de tickets et de configurations par un administrateur.
     Les types exposés sont découvrables via
     /types. Les filtres métier disponibles pour un type donné sont découvrables via
     /{catalogType}/params.
@@ -13,7 +13,7 @@ servers:
   - url: https://pandopia.test/api/catalog
 tags:
   - name: catalog
-    description: Consultation du catalogue, création et modification de tickets
+    description: Consultation du catalogue, création et modification de tickets et de configurations
 components:
   securitySchemes:
     oauthSecurity:
@@ -105,6 +105,9 @@ components:
           description: >
             Dans /{catalogType}/params, indique si le champ est obligatoire ou
             facultatif à la création. Un champ sans cet attribut est interdit en POST.
+        allowEmpty:
+          type: boolean
+          description: Une chaîne vide explicite efface cette valeur en PUT.
         update:
           type: boolean
           description: >
@@ -417,9 +420,13 @@ paths:
       tags: [catalog]
       summary: Crée un objet du catalogue
       description: >
-        Un compte ADMIN avec droit d’écriture est requis. Seul le type ticket est ouvert.
-        Le ticket est créé au statut à faire. L’auteur et l’organisme
-        sont ceux du compte authentifié. La création ne reprend aucun brouillon.
+        Réservé aux comptes ADMIN avec droit d’écriture et au compte IA autorisé en création.
+        Pour une configuration, fournir les champs marqués create dans /{catalogType}/params.
+        Pour un paramètre stocké en colonne, appliquer le SQL puis importer le CSV hors catalogue.
+        Pour les fichiers, créer le groupe, ses types puis définir son type par défaut par PUT.
+        Sans parent, le ticket est créé au statut à faire. Avec TICKET_PARENTID, fournir uniquement
+        le projet exact du parent et le contenu du commentaire. Le commentaire est créé au statut valide.
+        L’auteur et l’organisme proviennent du compte authentifié. Aucun brouillon n’est repris.
       security:
         - oauthSecurity: []
       parameters:
@@ -428,44 +435,101 @@ paths:
           required: true
           schema:
             type: string
-            enum: [ticket]
+            enum: [ticket, parameter, mapparamsgroup, mapfile, mapfiletype]
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              type: object
-              additionalProperties: false
-              required: [TICKET_PROJECT, TICKET_CONTENT]
-              properties:
-                TICKET_PROJECT:
-                  type: string
-                  minLength: 1
-                  maxLength: 36
-                  example: SIP
-                TICKET_CONTENT:
-                  type: string
-                  minLength: 1
-                  example: Corriger le filtre des dossiers
-                TICKET_TITLE:
-                  type: string
-                TICKET_ASSIGNEE:
-                  type: string
-                  format: email
-                  description: Adresse proposée pour l’assignation. Par défaut, celle de l’auteur.
-                TICKET_SUBTYPE:
-                  type: string
-                  enum: [bugfix, feature]
-                  default: bugfix
-                TICKET_URGENT:
-                  type: boolean
-                  default: false
-                TICKET_DUEDATE:
-                  type: string
-                  description: Date objectif au format AAAA-MM-JJ ou JJ/MM/AAAA.
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [TICKET_PROJECT, TICKET_CONTENT]
+                  properties:
+                    TICKET_PROJECT:
+                      type: string
+                      minLength: 1
+                      maxLength: 36
+                      example: SIP
+                    TICKET_PARENTID:
+                      type: string
+                      pattern: '^[1-9][0-9]*$'
+                      description: Ticket à commenter, hors brouillons, commentaires et tickets supprimés.
+                    TICKET_CONTENT:
+                      type: string
+                      minLength: 1
+                      description: Texte ou HTML avec captures intégrées en base64 dans les images.
+                      example: Corriger le filtre des dossiers
+                    TICKET_TITLE:
+                      type: string
+                    TICKET_ASSIGNEE:
+                      type: string
+                      format: email
+                      description: Adresse proposée pour l’assignation. Par défaut, celle de l’auteur.
+                    TICKET_SUBTYPE:
+                      type: string
+                      enum: [bugfix, feature]
+                      default: bugfix
+                    TICKET_URGENT:
+                      type: boolean
+                      default: false
+                    TICKET_DUEDATE:
+                      type: string
+                      description: Date objectif au format AAAA-MM-JJ ou JJ/MM/AAAA.
+                - type: object
+                  additionalProperties: false
+                  required: [code, inOut, name, group, type]
+                  properties:
+                    code: {type: string}
+                    inOut: {type: string}
+                    name: {type: string}
+                    group: {type: string}
+                    type: {type: string}
+                    unit: {type: string}
+                    priority: {type: string}
+                    order: {type: string}
+                    choices: {type: string, description: "Choix en JSON ou séparés par |"}
+                    defaultValue: {type: string}
+                    masquage: {type: string}
+                    fieldAttributes: {type: string, description: "Objet JSON sans hide"}
+                - type: object
+                  additionalProperties: false
+                  required: [MAP_PARAMS_GROUP_CODE, MAP_PARAMS_GROUP_NAME, MAP_PARAMS_GROUP_CATEGORY, MAP_PARAMS_GROUP_BASENUM, MAP_PARAMS_GROUP_GROUPING]
+                  properties:
+                    MAP_PARAMS_GROUP_CODE: {type: string}
+                    MAP_PARAMS_GROUP_NAME: {type: string}
+                    MAP_PARAMS_GROUP_CATEGORY: {type: string}
+                    MAP_PARAMS_GROUP_BASENUM: {type: string}
+                    MAP_PARAMS_GROUP_GROUPING: {type: string, description: "Tableau JSON de sections avec code et name"}
+                    MAP_PARAMS_GROUP_OBJECTCLASS: {type: string}
+                    MAP_PARAMS_GROUP_PREFIX: {type: string}
+                - type: object
+                  additionalProperties: false
+                  required: [MAP_FILE_CODE, MAP_FILE_TITLE, MAP_FILE_OBJECTCLASS]
+                  properties:
+                    MAP_FILE_CODE: {type: string}
+                    MAP_FILE_TITLE: {type: string}
+                    MAP_FILE_OBJECTCLASS: {type: string}
+                - type: object
+                  additionalProperties: false
+                  required: [MAP_FILE_TYPE_MAPFILEID, MAP_FILE_TYPE_CODE, MAP_FILE_TYPE_TITLE]
+                  properties:
+                    MAP_FILE_TYPE_MAPFILEID: {type: string}
+                    MAP_FILE_TYPE_CODE: {type: string}
+                    MAP_FILE_TYPE_TITLE: {type: string}
+                    MAP_FILE_TYPE_MIN: {type: string}
+                    MAP_FILE_TYPE_MAX: {type: string}
+                    MAP_FILE_TYPE_ORDER: {type: string}
+                    MAP_FILE_TYPE_EXTENSIONS: {type: string}
+                    MAP_FILE_TYPE_AUTOREPLACE: {type: boolean}
+                    MAP_FILE_TYPE_ALLOWDIRECTREALDELETE: {type: boolean}
+                    MAP_FILE_TYPE_DESCRIPTION: {type: string}
+                    MAP_FILE_TYPE_EXPLANATION: {type: string}
+                    MAP_FILE_TYPE_MESSAGE: {type: string}
+                    MAP_FILE_TYPE_METADATA: {type: string, description: "Tableau ou objet JSON"}
       responses:
         '201':
-          description: Ticket créé au même format que sa consultation dans le catalogue
+          description: Objet créé au même format que sa consultation dans le catalogue
           content:
             application/json:
               schema:
@@ -491,7 +555,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiErrorResponse'
         '403':
-          description: Administrateur avec droit d’écriture requis
+          description: Création ou commentaire non autorisé
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '404':
+          description: Ticket parent introuvable
           content:
             application/json:
               schema:
@@ -586,8 +656,9 @@ paths:
       tags: [catalog]
       summary: Modifie les champs fournis sur un objet du catalogue
       description: >
-        Un compte ADMIN avec droit d’écriture est requis. Seuls les tickets sont ouverts,
-        à l’exclusion des commentaires, des brouillons et des tickets supprimés.
+        Réservé aux comptes ADMIN avec droit d’écriture et au compte IA autorisé.
+        Les commentaires, brouillons et tickets supprimés sont exclus. Les codes des configurations,
+        le groupe parent des types de fichiers et le stockage en colonne sont immuables.
         Envoyer au moins un champ marqué update dans /{catalogType}/params.
         Les listes acceptent un code ou un libellé exact et unique. Toute erreur
         annule l’ensemble des modifications. Les règles habituelles de notification
@@ -600,7 +671,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [ticket]
+            enum: [ticket, parameter, mapparamsgroup, mapfile, mapfiletype]
         - name: objectId
           in: path
           required: true
@@ -616,38 +687,86 @@ paths:
               TICKET_TITLE: roger
               TICKET_STATUS: à faire
             schema:
-              type: object
-              minProperties: 1
-              additionalProperties: false
-              properties:
-                TICKET_PROJECT:
-                  type: string
-                  minLength: 1
-                  maxLength: 36
-                TICKET_CONTENT:
-                  type: string
-                  minLength: 1
-                TICKET_TITLE:
-                  type: string
-                  minLength: 1
-                TICKET_ASSIGNEE:
-                  type: string
-                  description: Adresse ou libellé d’assignation disponible pour ce ticket.
-                TICKET_SUBTYPE:
-                  type: string
-                  enum: [bugfix, feature]
-                TICKET_URGENT:
-                  type: boolean
-                TICKET_DUEDATE:
-                  type: string
-                  description: Date objectif au format AAAA-MM-JJ ou JJ/MM/AAAA.
-                TICKET_STATUS:
-                  type: string
-                  description: Code ou libellé du statut, hors brouillon et suppression.
-                  example: todo
+              oneOf:
+                - type: object
+                  minProperties: 1
+                  additionalProperties: false
+                  properties:
+                    TICKET_PROJECT:
+                      type: string
+                      minLength: 1
+                      maxLength: 36
+                    TICKET_CONTENT:
+                      type: string
+                      minLength: 1
+                    TICKET_TITLE:
+                      type: string
+                      minLength: 1
+                    TICKET_ASSIGNEE:
+                      type: string
+                      description: Adresse ou libellé d’assignation disponible pour ce ticket.
+                    TICKET_SUBTYPE:
+                      type: string
+                      enum: [bugfix, feature]
+                    TICKET_URGENT:
+                      type: boolean
+                    TICKET_DUEDATE:
+                      type: string
+                      description: Date objectif au format AAAA-MM-JJ ou JJ/MM/AAAA.
+                    TICKET_STATUS:
+                      type: string
+                      description: Code ou libellé du statut, hors brouillon et suppression.
+                      example: todo
+                - type: object
+                  additionalProperties: false
+                  minProperties: 1
+                  properties:
+                    inOut: {type: string}
+                    name: {type: string}
+                    group: {type: string}
+                    type: {type: string}
+                    unit: {type: string}
+                    priority: {type: string}
+                    order: {type: string}
+                    choices: {type: string, description: "Choix en JSON ou séparés par |"}
+                    defaultValue: {type: string}
+                    masquage: {type: string}
+                    fieldAttributes: {type: string, description: "Objet JSON sans hide"}
+                - type: object
+                  additionalProperties: false
+                  minProperties: 1
+                  properties:
+                    MAP_PARAMS_GROUP_NAME: {type: string}
+                    MAP_PARAMS_GROUP_CATEGORY: {type: string}
+                    MAP_PARAMS_GROUP_BASENUM: {type: string}
+                    MAP_PARAMS_GROUP_GROUPING: {type: string, description: "Tableau JSON de sections avec code et name"}
+                    MAP_PARAMS_GROUP_OBJECTCLASS: {type: string}
+                    MAP_PARAMS_GROUP_PREFIX: {type: string}
+                - type: object
+                  additionalProperties: false
+                  minProperties: 1
+                  properties:
+                    MAP_FILE_TITLE: {type: string}
+                    MAP_FILE_OBJECTCLASS: {type: string}
+                    MAP_FILE_DEFAULTFILECODE: {type: string}
+                - type: object
+                  additionalProperties: false
+                  minProperties: 1
+                  properties:
+                    MAP_FILE_TYPE_TITLE: {type: string}
+                    MAP_FILE_TYPE_MIN: {type: string}
+                    MAP_FILE_TYPE_MAX: {type: string}
+                    MAP_FILE_TYPE_ORDER: {type: string}
+                    MAP_FILE_TYPE_EXTENSIONS: {type: string}
+                    MAP_FILE_TYPE_AUTOREPLACE: {type: boolean}
+                    MAP_FILE_TYPE_ALLOWDIRECTREALDELETE: {type: boolean}
+                    MAP_FILE_TYPE_DESCRIPTION: {type: string}
+                    MAP_FILE_TYPE_EXPLANATION: {type: string}
+                    MAP_FILE_TYPE_MESSAGE: {type: string}
+                    MAP_FILE_TYPE_METADATA: {type: string, description: "Tableau ou objet JSON"}
       responses:
         '200':
-          description: Ticket modifié au même format que sa consultation dans le catalogue
+          description: Objet modifié au même format que sa consultation dans le catalogue
           content:
             application/json:
               schema:

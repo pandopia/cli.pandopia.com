@@ -232,9 +232,11 @@ export function renderCommandUsage(
       '',
       'Le serveur indique les champs disponibles dans pandopia params <catalogType>.',
       'Dans un terminal, la commande demande les champs obligatoires manquants.',
-      'Actuellement, seul un administrateur avec droit d’écriture peut créer un ticket.',
+      'Comptes ADMIN habilités et compte IA autorisé pour ticket, parameter, mapparamsgroup, mapfile et mapfiletype.',
+      '  pandopia create parameter code=DEMO_LABEL inOut=demo group=infos name=Libellé type=string',
+      'Pour un paramètre en colonne, appliquez le SQL avant d’importer le CSV.',
       '',
-      'Options :',
+      'Options du ticket',
       '  --TICKET_TITLE <titre>',
       '  --TICKET_ASSIGNEE <email>',
       '  --TICKET_SUBTYPE <bugfix|feature>',
@@ -253,7 +255,9 @@ export function renderCommandUsage(
       'Entourez les valeurs contenant des espaces de guillemets. Le premier = sépare le champ de sa valeur.',
       'Les listes acceptent un code ou un libellé exact. La commande affiche l’objet après modification.',
       'Consultez la colonne update de pandopia params <catalogType> pour connaître les champs modifiables.',
-      'Seuls les administrateurs avec droit d’écriture peuvent modifier un ticket.',
+      'Comptes ADMIN habilités et compte IA autorisé pour ticket, parameter, mapparamsgroup, mapfile et mapfiletype.',
+      '  pandopia update parameter 12345 name="Nouveau libellé"',
+      'Le stockage en colonne ne se modifie pas par le catalogue.',
     ].join('\n');
   }
 
@@ -330,6 +334,7 @@ function getParamColumns(params: CatalogParamDefinition[]): string[] {
     'type',
     'create',
     'update',
+    'allowEmpty',
     'required',
     'description',
     'default',
